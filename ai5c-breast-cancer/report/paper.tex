@@ -1,0 +1,296 @@
+\documentclass[10pt,letterpaper,twocolumn]{article}
+\usepackage[top=0.75in,bottom=1in,left=0.625in,right=0.625in,columnsep=0.25in]{geometry}
+\usepackage{mathptmx}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{graphicx,booktabs,amsmath,url,cite,titlesec,enumitem,tikz,caption,array,balance}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\input{tables.tex}
+
+% IEEE-like section styling: Roman numerals, centred small caps
+\renewcommand{\thesection}{\Roman{section}}
+\renewcommand{\thesubsection}{\Alph{subsection}}
+\titleformat{\section}{\centering\normalsize\scshape}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalfont\normalsize\itshape}{\thesubsection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{9pt}{4pt}
+\titlespacing*{\subsection}{0pt}{6pt}{2pt}
+\captionsetup{font=footnotesize,labelfont=footnotesize,labelsep=period,skip=3pt}
+\captionsetup[table]{labelsep=newline,textfont=sc,singlelinecheck=false,justification=centering}
+\renewcommand{\thetable}{\Roman{table}}
+\setlength{\parskip}{0pt}\setlength{\parindent}{10pt}
+\setlist{nosep,leftmargin=*,itemsep=1pt}
+\pagestyle{empty}
+\sloppy
+
+\begin{document}
+
+\twocolumn[{%
+\begin{center}
+{\LARGE Early Detection of Malignant Breast Tumours from Cell-Nucleus\\[2pt] Measurements: Machine Learning versus a Single-Feature Rule}\\[10pt]
+\textit{Ganjina Delawar}\\
+Roll No.\ 01-134242-046\\[3pt]
+\small Department of Computer Science, Bahria University, Islamabad, Pakistan --- AI 5C, Instructor: Ms.\ Afrah Naeem\\
+\small Code: \texttt{https://github.com/ganjinadelawar-collab/ai5c-breast-cancer}
+\end{center}
+\vspace{4pt}
+\begin{minipage}{\textwidth}
+\small\noindent\textbf{\textit{Abstract}---}Fine-needle-aspirate cytology is a quick way to test a breast lump, but reading it relies on a pathologist's judgement. We study whether a model trained on 30 computer-measured nucleus features can separate malignant from benign samples reliably enough to act as a second reader. Using the 569-case Wisconsin Diagnostic Breast Cancer data, we compare six learning algorithms (logistic regression, k-NN, RBF-SVM, random forest, gradient boosting, MLP) against two baselines: the majority class and a non-AI rule that thresholds the single best feature. Models are tuned by cross-validation on a 60\% training split, chosen on a 20\% validation split, and scored once on a 20\% test split. The selected model, logistic regression, reaches 96.5\% test accuracy and an F1 of 0.950 against 0.837 for the rule baseline, but it misses 4 of 42 malignant cases at the default threshold. Lowering the threshold on validation data cuts these misses to 2 at the cost of one false alarm. Ablations show that feature standardisation matters most (RBF-SVM F1 falls from 0.967 to 0.826 without it), and that the ten ``worst'' features carry almost all the signal. Missed cancers are mostly small tumours that look benign, and a larger, external dataset is needed before any clinical claim.
+
+\medskip
+\noindent\textbf{\textit{Keywords}---}breast cancer, fine-needle aspirate, binary classification, logistic regression, decision threshold
+\end{minipage}
+\vspace{8pt}
+}]
+
+\section{INTRODUCTION}
+Breast cancer is the most commonly diagnosed cancer worldwide, with about 2.3 million new cases estimated for 2020 [1]. Diagnosis often starts with a fine-needle aspirate (FNA): a thin needle removes a few cells from the lump, and a pathologist studies the shape and size of the cell nuclei under a microscope. The procedure is cheap and fast, but the reading is a human judgement, and the first automated systems for this task were built precisely to make it more objective and repeatable [3]. Patients with a suspicious lump are directly affected: a missed malignancy delays treatment, while a false alarm causes anxiety and an unnecessary biopsy.
+
+\textbf{Why AI, and what a non-AI rule misses.} A simple screening rule could flag a lump when one measurement, such as nucleus size or concavity, exceeds a cut-off. Our own baseline shows the limit of that idea: the best single feature on this data (mean concave points) gives an F1 of 0.837 on the test set and misses 6 of 42 malignant cases while also raising 8 false alarms. Malignancy shows up as a \emph{combination} of size, shape irregularity and texture. A learning algorithm can weigh 30 correlated measurements together and set its own boundary from labelled examples, which no hand-written rule with one threshold can do.
+
+\textbf{Scope.} We deliberately study a well-known, clean data set, because the aim is to measure carefully rather than to chase a headline number. Three questions drive the work: how much does learning add over a rule a clinician could apply by hand; how sure can we be of any difference with so few cases; and what do the remaining errors look like. We treat the output as decision support for a second reading, never as a replacement for the pathologist.
+
+\textbf{Objectives.} We state them so that each can be checked in Section~IV.
+\begin{itemize}
+\item[\textbf{O1}] The selected model beats the single-feature rule on test F1 and ROC-AUC.
+\item[\textbf{O2}] Test accuracy of at least 95\%.
+\item[\textbf{O3}] Malignant recall of at least 95\% on the test set with no more than 2 false alarms.
+\item[\textbf{O4}] Identify which design choices (scaling, feature group, class weighting, decision threshold) change performance beyond run-to-run noise.
+\end{itemize}
+
+\textbf{Contributions.}
+\begin{itemize}
+\item A leakage-free pipeline (scaling inside cross-validation, test set read once) that compares six algorithms with two explicit baselines, one of them a non-AI rule.
+\item Honest uncertainty: bootstrap intervals on the test set and 10$\times$5-fold repeated cross-validation, because a 114-case test set cannot rank close models.
+\item Ablations covering scaling, feature groups, class weights and the decision threshold.
+\item An error analysis of all 14 out-of-fold mistakes with a hypothesis for why each type occurs.
+\end{itemize}
+
+\textbf{Outline.} Section~II reviews related work and the gap we address. Section~III describes the data, architecture, models and evaluation plan. Section~IV reports results, ablations, an error analysis and a short conclusion.
+
+\section{LITERATURE REVIEW}
+We group prior work by approach (Table~\ref{tab:related}).
+
+\textbf{Linear separation of cytology features.} Wolberg and Mangasarian introduced an early mathematical-programming method that separates benign from malignant cytology with planes [4]. Street et al.\ then extracted nuclear features automatically from digitised FNA images, which produced the 30-feature data set used here, and reported that a single linear separator on three features gave an estimated accuracy of about 97\% [3]. These methods are transparent and cheap, but a single plane cannot adapt to curved class boundaries, and the papers evaluate on the same small collection.
+
+\textbf{Margin and ensemble learners.} Support vector machines maximise the margin and use kernels for non-linear boundaries [5]. Random forests average many decorrelated trees [6], and gradient boosting builds trees sequentially on residual errors [7], with XGBoost as a widely used engineered version [8]. They handle mixed feature scales and interactions well on tabular data, but they have more hyper-parameters, and with only a few hundred rows their advantage over a regularised linear model is not guaranteed.
+
+\textbf{Comparative studies on Wisconsin data.} Several authors compare standard classifiers on this data, for example SVM, random forest and Bayesian networks [9], or naive Bayes and k-NN [10], and a broader review of machine learning in cancer prognosis and prediction notes the growing use of such methods and the limits of small data sets [2]. Typically they report one accuracy figure from one split or one cross-validation run, rarely include a non-AI baseline, and rarely examine which preprocessing choices drive the result.
+
+\textbf{Deep learning on images.} Esteva et al.\ trained a convolutional network on 129{,}450 clinical images and matched dermatologists on skin lesion classification [11]. This is powerful but needs very large image collections, which we do not have: our data are measurements already extracted from images, so convolutional models do not apply.
+
+\textbf{Evaluation and trust.} Varma and Simon showed that using the same cross-validation both to tune and to report performance gives optimistic estimates [12], which is why we keep a separate test set. Rudin argues that for high-stakes decisions interpretable models should be preferred over opaque ones when they perform comparably [14], which motivates reporting a linear model next to more complex ones.
+
+\begin{table}[t]
+\centering
+\caption{Related work}\label{tab:related}
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}p{0.13\columnwidth}p{0.22\columnwidth}p{0.22\columnwidth}p{0.33\columnwidth}@{}}
+\toprule
+Ref. & Method & Data & Limitation\\
+\midrule
+{[4]} & Multisurface (linear programming) & Breast cytology samples & Planes only; small sample\\
+{[3]} & Nuclear features + linear separator & 569 FNA images (this data set) & One plane, three features; same collection\\
+{[5],[6],[7]} & SVM, random forest, boosting & General tabular data & Tuning cost; gain over linear models unclear on small data\\
+{[9],[10]} & Standard classifier comparisons & Wisconsin breast data & Single split or run; no non-AI baseline\\
+{[11]} & Deep CNN & 129{,}450 skin images & Needs images and huge data; not breast\\
+{[12]} & CV methodology & Simulated and gene data & Warns of tuning/test leakage\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Positioning.} Taken together, the literature shows that high accuracy on this data is easy to reach: almost any reasonable classifier does well. What is less settled is \emph{how much} of that accuracy comes from the learner and how much from preprocessing, which feature groups matter, and how stable differences of one or two cases are. Our study is built around those three questions rather than around proposing a new classifier.
+
+\textbf{Gap.} Prior comparisons usually report a single score and seldom test against a simple non-AI rule. We add that baseline, report uncertainty, and run ablations plus an error analysis focused on missed malignant cases.
+
+\section{METHODOLOGY}
+\subsection{System architecture}
+Fig.~\ref{fig:arch} shows the data flow. \emph{Data} are loaded and the label is recoded so that malignant is the positive class. \emph{Split} makes a stratified 60/20/20 partition. Each \emph{Pipeline} chains standardisation with one classifier, so scaling statistics come only from training data. \emph{Grid search} tunes every pipeline by 5-fold cross-validation on the training set. \emph{Selection} picks the best model on the validation set. \emph{Threshold tuning} lowers the malignant decision threshold using validation data. Finally \emph{Test evaluation} reads the held-out test set once, and \emph{Analysis} runs ablations and the error study.
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw,rounded corners=2pt,minimum height=0.95cm,minimum width=1.55cm,text width=1.6cm,align=center,font=\scriptsize,fill=black!6},
+  arr/.style={-{Stealth[length=4pt]},thick}]
+\node[box] (data) {1. Data\\569$\times$30};
+\node[box,right=0.45cm of data] (split) {2. Stratified split\\60/20/20};
+\node[box,right=0.45cm of split] (pipe) {3. Pipeline\\z-score $\rightarrow$ classifier};
+\node[box,right=0.45cm of pipe] (grid) {4. Grid search\\5-fold CV, train only};
+\node[box,right=0.45cm of grid] (sel) {5. Selection\\validation ROC-AUC};
+\node[box,below=0.8cm of data] (an) {8. Analysis\\ablation, errors};
+\node[box,right=0.45cm of an] (test) {7. Test evaluation\\metrics, bootstrap CI};
+\node[box,right=0.45cm of test] (thr) {6. Threshold\\validation F2};
+\node[box,right=0.45cm of thr,fill=white,dashed] (base) {Baselines\\majority, 1-feature rule};
+\draw[arr] (data)--(split);\draw[arr] (split)--(pipe);\draw[arr] (pipe)--(grid);\draw[arr] (grid)--(sel);
+\draw[arr] (sel.south)--++(0,-0.4)-|(thr.north);
+\draw[arr] (thr)--(test);\draw[arr] (test)--(an);
+\draw[arr,dashed] (base)--(thr) node[midway,above,font=\tiny]{};
+\draw[arr,dashed] (base.south)--++(0,-0.35)-|(test.south);
+\end{tikzpicture}
+\caption{System architecture. Solid arrows: data flow for the learned models; dashed: baselines are scored by the same test procedure.}\label{fig:arch}
+\end{figure*}
+
+\subsection{Data}
+We use the Wisconsin Diagnostic Breast Cancer (WDBC) data [3], [16], shipped with scikit-learn: 569 samples, 212 malignant (37.3\%) and 357 benign. Each sample has ten nucleus measurements (radius, texture, perimeter, area, smoothness, compactness, concavity, concave points, symmetry, fractal dimension), each summarised as mean, standard error and worst (largest) value over the nuclei in the image, giving 30 features. We checked for problems: there are no missing values and no duplicate rows, so no cleaning was needed. Augmentation was not used, because the rows are measurements rather than images. The split (seed 42, stratified) gives 341 training (127 malignant), 114 validation (43) and 114 test cases (42). Standardisation to zero mean and unit variance is part of each pipeline (Table~\ref{tab:split}). Fig.~\ref{fig:box} shows why the task is learnable but not trivial: for four key features the malignant median lies about one to two standard deviations above the benign one, yet the boxes overlap, so no single measurement separates the classes cleanly.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../results/figures/feature_boxes.png}
+\caption{Class-wise distributions of four features, standardised over all 569 cases (box: quartiles; line: median; circles: outliers).}\label{fig:box}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Data split (stratified, seed 42)}\label{tab:split}
+\footnotesize
+\begin{tabular}{@{}lcccp{0.3\columnwidth}@{}}
+\toprule
+Part & Cases & Malig. & Benign & Used for\\
+\midrule
+Train & 341 & 127 & 214 & fitting, 5-fold grid search\\
+Validation & 114 & 43 & 71 & model choice, threshold\\
+Test & 114 & 42 & 72 & final scores, read once\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Models and training setup}
+\textbf{Baselines.} The \emph{majority class} always predicts benign. The \emph{single-feature rule} calls a sample malignant if one feature exceeds a cut-off; the feature and cut-off are chosen on training data by balanced accuracy. It stands for the non-AI screening rule.
+
+\textbf{Learned models.} We chose six families that cover different biases: logistic regression (linear and interpretable), k-NN (local), RBF-SVM [5] (max-margin, non-linear; probabilities from sigmoid calibration), random forest [6] and gradient boosting [7] (tree ensembles), and a small MLP (non-linear, trained with L2 regularisation). We did not use a convolutional network, since we have no images and [11] suggests such models need far more data. Grids and selected values are in Table~\ref{tab:grid}. Training is fast: at most 19 s per model, including the whole grid.
+
+\begin{table}[t]
+\centering
+\caption{Hyper-parameter grids and selected values}\label{tab:grid}
+\footnotesize
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{@{}p{0.2\columnwidth}p{0.45\columnwidth}p{0.27\columnwidth}@{}}
+\toprule
+Model & Grid & Selected\\
+\midrule
+Log.\ regr. & $C\in\{0.01,0.1,1,10,100\}$ & $C=1$\\
+k-NN & $k\in\{3,5,7,11,15\}$; uniform/distance & $k=15$, uniform\\
+RBF-SVM & $C\in\{0.1,1,10,100\}$; $\gamma\in\{\text{scale},0.003,0.01,0.03\}$ & $C=10$, $\gamma=0.01$\\
+Random forest & trees 200/500; depth none/5/10; leaf 1/3 & 500, none, 1\\
+Grad.\ boost. & trees 100/300; rate 0.03/0.1; depth 2/3 & 300, 0.03, 2\\
+MLP & layers (16),(32),(32,16); $\alpha\in\{10^{-4},10^{-2},0.1\}$ & (32), 0.1\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Implementation}
+The code is Python 3.13 with scikit-learn 1.9.1 [15], NumPy, pandas and Matplotlib. It ran on a 2-core Xeon CPU at 2.1 GHz with 7 GB RAM and no GPU. The repository is organised into \texttt{data.py} (loading, split), \texttt{models.py} (pipelines, grids, rule baseline), \texttt{evaluate.py} (metrics, bootstrap), \texttt{experiments.py} (comparison, ablations, error analysis), \texttt{plots.py}, one entry script \texttt{run\_experiments.py}, and unit tests. All randomness uses seed 42, and one command regenerates every table and figure in this paper.
+
+\subsection{Evaluation plan}
+Malignant is the positive class. We report accuracy, precision, recall, F1 and ROC-AUC, and the counts of false negatives (missed cancers) and false positives (false alarms). With TP, FP and FN the counts of true positives, false positives and false negatives,
+\begin{equation}
+P=\tfrac{TP}{TP+FP},\quad R=\tfrac{TP}{TP+FN},\quad F_\beta=\tfrac{(1+\beta^2)\,P\,R}{\beta^2 P+R}.
+\end{equation}
+F1 uses $\beta=1$. Recall is emphasised because a miss is costlier than a false alarm; the threshold study therefore uses $F_2$, which weights recall twice as much as precision. The threshold is searched from 0.05 to 0.95 in steps of 0.01 on validation data, with ties resolved towards 0.5. ROC-AUC is complemented by the confusion counts because ROC curves can look optimistic when classes are imbalanced [13]. Models are selected on validation ROC-AUC (ties broken by validation F1, then by preferring the simpler model), never on test. Because 114 test cases give coarse numbers, we add 2000-sample bootstrap 95\% intervals and 10$\times$5-fold repeated cross-validation on all 569 cases, which also underlies the ablations [12]. The baselines in Section~III-C are the points of comparison.
+
+\section{RESULTS}
+\subsection{Test-set comparison}
+Table~\ref{tab:main} gives the main results. Four models (logistic regression, k-NN, SVM, MLP) tie at validation ROC-AUC 1.000, and logistic regression ties with the MLP on validation F1 (0.964); the pre-set rule then prefers the simpler model, so logistic regression is selected. On the test set it reaches accuracy 0.965, precision 1.000, recall 0.905 and F1 0.950, with 4 false negatives and no false alarms. The single-feature rule scores F1 0.837 (6 false negatives, 8 false alarms) and ROC-AUC 0.953 against 0.994, so objective \textbf{O1} is met, as is \textbf{O2} (0.965 $\geq$ 0.95).
+
+Two cautions apply. First, the RBF-SVM scores best on this test split (accuracy 0.991, 1 miss), but it was not chosen by validation, and we do not switch after seeing test results. Second, the differences are small in absolute terms: the bootstrap interval for the selected model's test recall is 0.81 to 0.98, and for F1 0.89 to 0.99. In repeated cross-validation logistic regression and the SVM are indistinguishable (F1 0.971$\pm$0.020 versus 0.967$\pm$0.020, recall 0.958 for both), and both are above the tree ensembles (about 0.94), which suggests that on 569 cases the boundary is close to linear.
+
+\begin{table*}[t]
+\centering
+\caption{Test-set results (114 cases, 42 malignant) and repeated-CV F1 over all 569 cases}\label{tab:main}
+\footnotesize
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Model & Accuracy & Precision & Recall & F1 & ROC-AUC & FN/FP & CV F1 (mean$\pm$std)\\
+\midrule
+\maintable
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[height=1.85in]{../results/figures/confusion_matrix.png}\hfill
+\includegraphics[height=1.85in]{../results/figures/roc.png}\hfill
+\includegraphics[height=1.85in]{../results/figures/learning_curve.png}
+\caption{Left: confusion matrix of the selected model on the test set. Centre: ROC curves (zoomed to low false-positive rates) for the selected model, random forest and the single-feature rule; the two learned models nearly overlap. Right: learning curve of the selected model, F1 versus training-set size (band: one standard deviation over 5 folds).}\label{fig:three}
+\end{figure*}
+
+Fig.~\ref{fig:three} (left) shows the 4 missed malignant cases. In the ROC curves (centre) the learned models reach a true positive rate above 0.9 at a false positive rate close to zero, whereas the rule baseline needs a false positive rate of roughly 0.2 to get above 0.95. The learning curve (right) climbs from F1 near 0.84 with 45 samples to about 0.96 at 220 and then flattens, while training F1 stays near 0.98: the small gap says we are not badly over-fitting, and that more rows of the same kind would add little.
+
+\subsection{Ablations}
+Table~\ref{tab:abl} lists cross-validated results over all 569 cases. \emph{Scaling is the largest single factor.} Without standardisation the RBF-SVM drops from F1 0.967 to 0.826 and the MLP from 0.966 to 0.885, because features such as area (hundreds) dominate those with values below 1. Logistic regression and k-NN lose about 0.04 each. \emph{Feature group:} the ten worst-value features alone give F1 0.970, matching all 30 (0.971), whereas standard-error features alone give only 0.814. The ``worst'' values capture the most abnormal nuclei, which are what separate malignant samples. \emph{Class weighting} changes the balance but not the total: recall rises from 0.958 to 0.965 while F1 falls from 0.971 to 0.965, a difference well inside one standard deviation. Hyper-parameter tuning had no effect for the selected model because the grid optimum, $C=1$, is the library default.
+
+\begin{table}[t]
+\centering
+\caption{Ablations: repeated 5-fold CV on all 569 cases}\label{tab:abl}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Variant & F1 (mean$\pm$std) & Recall & ROC-AUC\\
+\midrule
+\ablationtable
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Decision threshold.} Using the validation set to maximise F2 (recall weighted twice as much as precision) moves the malignant threshold from 0.50 to 0.26. On the test set this changes false negatives from 4 to 2 and false positives from 0 to 1; recall rises from 0.905 to 0.952, precision falls from 1.000 to 0.976, and F1 rises from 0.950 to 0.964. Objective \textbf{O3} is therefore \emph{not} met at the default threshold but is met after threshold tuning (recall 0.952, one false alarm). This is a gain of two patients on one split, so it is encouraging rather than proven.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../results/figures/ablation.png}
+\caption{Cross-validated F1 for each ablation variant (bars: mean; whiskers: one standard deviation; hatching marks the study). The exact values are in Table~\ref{tab:abl}.}\label{fig:abl}
+\end{figure}
+
+\textbf{What the selected model relies on.} Because the model is linear, its standardised weights can be read directly (Table~\ref{tab:coef}). All six largest weights are positive, so larger or more irregular nuclei push towards malignant: worst texture (1.18), radius error (1.15), worst symmetry (1.07), mean concave points (0.97), area error (0.90) and perimeter error (0.90). Two caveats: radius, perimeter and area are strongly correlated, so the model shares weight among them and no single weight is a clean importance score, and standard-error features appear here even though they are weak alone (Table~\ref{tab:abl}), which means they add information only in combination with the others.
+
+\begin{table}[t]
+\centering
+\caption{Largest standardised logistic-regression weights}\label{tab:coef}
+\footnotesize
+\begin{tabular}{@{}lc@{}}
+\toprule
+Feature & Weight (+ = towards malignant)\\
+\midrule
+\coeftable
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Error analysis}
+To see more mistakes than a single test split offers, we collected 10-fold out-of-fold predictions for all 569 cases: accuracy 0.975, recall 0.953, with 14 errors (10 false negatives, 4 false positives).
+
+Fig.~\ref{fig:score} shows the out-of-fold probabilities by true class. Most benign cases sit near 0 and most malignant cases near 1, with a thin tail of cases in between, which is where the threshold choice acts; the tuned threshold of 0.26 admits a few more cases to the malignant side.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../results/figures/score_distribution.png}
+\caption{Out-of-fold predicted malignancy probability of the selected model for benign and malignant cases (log-scale counts). Vertical lines: default and tuned thresholds.}\label{fig:score}
+\end{figure}
+
+\textbf{False negatives.} The 10 missed malignancies have a median mean-radius of 13.8, far below the malignant median of 17.3 and closer to the benign median of 12.2: they are small tumours whose measurements look benign. Their median predicted malignancy probability is only 0.13, so most were confidently wrong rather than borderline, and only 6 of all 14 errors have a probability between 0.3 and 0.7. That explains why moving the threshold rescues some misses but cannot remove them.
+
+\textbf{False positives.} The 4 benign cases flagged as malignant have a median radius of 14.3, larger than the benign median. Our hypothesis is that these are large but non-malignant lesions, whose nuclei measurements look irregular. We cannot confirm this, because we have neither the images nor clinical records; label noise is also possible.
+
+\textbf{Conclusion and limitations.} A standardised logistic regression meets accuracy and baseline objectives (O1, O2) and, with a validation-tuned threshold, the recall objective (O3); scaling and the worst-value features explain most of the performance (O4). Limitations: one 569-case data set from one source and no external validation; a small test set with wide intervals; the selection tie among four models, settled by a simplicity rule; hyper-parameters tuned on the training split may make the cross-validated figures slightly optimistic; and 10 missed cancers in 569 cases are too many for unsupervised clinical use. This system is a classroom study, not a diagnostic tool. Future work: validate on an independent data set (or on raw images with a convolutional network) and calibrate a cost-sensitive threshold with clinicians.
+
+\begin{thebibliography}{99}\footnotesize
+\setlength{\itemsep}{0pt}
+\bibitem{b1} H. Sung \emph{et al.}, ``Global cancer statistics 2020: GLOBOCAN estimates of incidence and mortality worldwide for 36 cancers in 185 countries,'' \emph{CA Cancer J. Clin.}, vol. 71, no. 3, pp. 209--249, 2021.
+\bibitem{b2} K. Kourou, T. P. Exarchos, K. P. Exarchos, M. V. Karamouzis, and D. I. Fotiadis, ``Machine learning applications in cancer prognosis and prediction,'' \emph{Comput. Struct. Biotechnol. J.}, vol. 13, pp. 8--17, 2015.
+\bibitem{b3} W. N. Street, W. H. Wolberg, and O. L. Mangasarian, ``Nuclear feature extraction for breast tumor diagnosis,'' in \emph{Proc. IS\&T/SPIE Int. Symp. Electron. Imaging}, vol. 1905, 1993, pp. 861--870.
+\bibitem{b4} W. H. Wolberg and O. L. Mangasarian, ``Multisurface method of pattern separation for medical diagnosis applied to breast cytology,'' \emph{Proc. Natl. Acad. Sci. USA}, vol. 87, no. 23, pp. 9193--9196, 1990.
+\bibitem{b5} C. Cortes and V. Vapnik, ``Support-vector networks,'' \emph{Mach. Learn.}, vol. 20, no. 3, pp. 273--297, 1995.
+\bibitem{b6} L. Breiman, ``Random forests,'' \emph{Mach. Learn.}, vol. 45, no. 1, pp. 5--32, 2001.
+\bibitem{b7} J. H. Friedman, ``Greedy function approximation: A gradient boosting machine,'' \emph{Ann. Statist.}, vol. 29, no. 5, pp. 1189--1232, 2001.
+\bibitem{b8} T. Chen and C. Guestrin, ``XGBoost: A scalable tree boosting system,'' in \emph{Proc. 22nd ACM SIGKDD}, 2016, pp. 785--794.
+\bibitem{b9} D. Bazazeh and R. Shubair, ``Comparative study of machine learning algorithms for breast cancer detection and diagnosis,'' in \emph{Proc. 5th Int. Conf. Electron. Devices, Syst. Appl. (ICEDSA)}, 2016, pp. 1--4.
+\bibitem{b10} M. Amrane, S. Oukid, I. Gagaoua, and T. Ensari, ``Breast cancer classification using machine learning,'' in \emph{Proc. Electric Electron., Comput. Sci., Biomed. Eng. Meeting (EBBT)}, 2018, pp. 1--4.
+\bibitem{b11} A. Esteva \emph{et al.}, ``Dermatologist-level classification of skin cancer with deep neural networks,'' \emph{Nature}, vol. 542, no. 7639, pp. 115--118, 2017.
+\bibitem{b12} S. Varma and R. Simon, ``Bias in error estimation when using cross-validation for model selection,'' \emph{BMC Bioinformatics}, vol. 7, art. 91, 2006.
+\bibitem{b13} J. Davis and M. Goadrich, ``The relationship between precision-recall and ROC curves,'' in \emph{Proc. 23rd Int. Conf. Mach. Learn.}, 2006, pp. 233--240.
+\bibitem{b14} C. Rudin, ``Stop explaining black box machine learning models for high stakes decisions and use interpretable models instead,'' \emph{Nat. Mach. Intell.}, vol. 1, no. 5, pp. 206--215, 2019.
+\bibitem{b15} F. Pedregosa \emph{et al.}, ``Scikit-learn: Machine learning in Python,'' \emph{J. Mach. Learn. Res.}, vol. 12, pp. 2825--2830, 2011.
+\bibitem{b16} D. Dua and C. Graff, ``UCI machine learning repository,'' Univ. California, Irvine, 2019. [Online]. Available: https://archive.ics.uci.edu/ml
+\end{thebibliography}
+\end{document}
