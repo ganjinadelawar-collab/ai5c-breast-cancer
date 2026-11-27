@@ -1,0 +1,31 @@
+\newcommand{\maintable}{Majority class & 0.632 & 0.000 & 0.000 & 0.000 & 0.500 & 42/0 & 0.000$\pm$0.000 \\
+Single-feature rule & 0.877 & 0.818 & 0.857 & 0.837 & 0.953 & 6/8 & 0.866$\pm$0.030 \\
+Logistic regression \textbf{(selected)} & 0.965 & 1.000 & 0.905 & 0.950 & 0.994 & 4/0 & 0.971$\pm$0.020 \\
+k-NN & 0.965 & 1.000 & 0.905 & 0.950 & 0.993 & 4/0 & 0.942$\pm$0.026 \\
+SVM (RBF) & 0.991 & 1.000 & 0.976 & 0.988 & 0.996 & 1/0 & 0.967$\pm$0.020 \\
+Random forest & 0.982 & 1.000 & 0.952 & 0.976 & 0.994 & 2/0 & 0.944$\pm$0.029 \\
+Gradient boosting & 0.965 & 1.000 & 0.905 & 0.950 & 0.993 & 4/0 & 0.942$\pm$0.026 \\
+MLP & 0.974 & 1.000 & 0.929 & 0.963 & 0.994 & 3/0 & 0.966$\pm$0.016 \\}
+\newcommand{\ablationtable}{Logistic regression, standardised & 0.971$\pm$0.020 & 0.958 & 0.995 \\
+Logistic regression, raw features & 0.934$\pm$0.026 & 0.922 & 0.991 \\
+k-NN, standardised & 0.942$\pm$0.026 & 0.901 & 0.991 \\
+k-NN, raw features & 0.903$\pm$0.025 & 0.867 & 0.973 \\
+SVM (RBF), standardised & 0.967$\pm$0.020 & 0.958 & 0.996 \\
+SVM (RBF), raw features & 0.826$\pm$0.034 & 0.968 & 0.936 \\
+MLP, standardised & 0.966$\pm$0.016 & 0.959 & 0.994 \\
+MLP, raw features & 0.885$\pm$0.057 & 0.882 & 0.968 \\
+\midrule
+Mean features only (10) & 0.912$\pm$0.029 & 0.892 & 0.985 \\
+Error features only (10) & 0.814$\pm$0.037 & 0.759 & 0.942 \\
+Worst features only (10) & 0.970$\pm$0.017 & 0.958 & 0.992 \\
+Mean + worst (20) & 0.968$\pm$0.018 & 0.953 & 0.993 \\
+All features (30) & 0.971$\pm$0.020 & 0.958 & 0.995 \\
+\midrule
+Logistic regr., no class weights & 0.971$\pm$0.020 & 0.958 & 0.995 \\
+Logistic regr., balanced weights & 0.965$\pm$0.017 & 0.965 & 0.994 \\}
+\newcommand{\coeftable}{worst texture & +1.18 \\
+radius error & +1.15 \\
+worst symmetry & +1.07 \\
+mean concave points & +0.97 \\
+area error & +0.90 \\
+perimeter error & +0.90 \\}
